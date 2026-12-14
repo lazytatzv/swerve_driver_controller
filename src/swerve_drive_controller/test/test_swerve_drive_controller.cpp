@@ -686,6 +686,69 @@ TEST_F(SwerveDriveControllerTest, degraded_mode_wheel_commands_and_passive_caste
   executor.cancel();
 }
 
+// The controller publishes the list of currently inactive wheels on
+// ~/degraded_wheels_status (latched).  `just swerve-wheel-status` reads it,
+// so operators can see the current degraded-mode state at any time.
+TEST_F(SwerveDriveControllerTest, degraded_wheels_status_topic_reports_inactive_wheels)
+{
+  ASSERT_EQ(InitController(), controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+  executor.add_node(cmd_vel_publisher_node_->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+
+  waitForSetup();
+
+  std_msgs::msg::Int32MultiArray status;
+  bool status_received = false;
+  auto status_sub = cmd_vel_publisher_node_->create_subscription<std_msgs::msg::Int32MultiArray>(
+    "/test_swerve_drive_controller/degraded_wheels_status",
+    rclcpp::QoS(1).transient_local().reliable(),
+    [&status, &status_received](std_msgs::msg::Int32MultiArray::ConstSharedPtr msg) -> void
+    {
+      status = *msg;
+      status_received = true;
+    });
+
+  auto disabled_pub = cmd_vel_publisher_node_->create_publisher<std_msgs::msg::Int32MultiArray>(
+    "/test_swerve_drive_controller/disabled_wheels", rclcpp::SystemDefaultsQoS());
+
+  for (int i = 0; i < 20; ++i)
+  {
+    executor.spin_some();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  // All wheels are active -> the status list is empty.
+  ASSERT_TRUE(status_received);
+  EXPECT_TRUE(status.data.empty());
+
+  std_msgs::msg::Int32MultiArray dis_msg;
+  dis_msg.data = {2};
+  disabled_pub->publish(dis_msg);
+
+  for (int i = 0; i < 20; ++i)
+  {
+    executor.spin_some();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  EXPECT_FALSE(controller_->get_active_wheels()[2]);
+  ASSERT_EQ(status.data.size(), 1u);
+  EXPECT_EQ(status.data[0], 2);
+
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
 // Closed-loop fault injection: a simple plant model feeds the controller's commands back as
 // wheel/steering feedback, with one wheel misbehaving after 20 healthy cycles.
 class SwerveFaultInjectionTest : public SwerveDriveControllerTest

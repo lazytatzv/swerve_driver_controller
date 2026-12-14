@@ -276,7 +276,15 @@ CallbackReturn SwerveController::on_configure(const rclcpp_lifecycle::State & /*
           }
         }
         active_wheels_ = new_active;
+        publish_degraded_wheels_status();
       });
+
+    // Latched status topic: the list of wheels that are currently inactive.
+    degraded_wheels_status_publisher_ =
+      get_node()->create_publisher<std_msgs::msg::Int32MultiArray>(
+      "~/degraded_wheels_status",
+      rclcpp::QoS(1).transient_local().reliable());
+    publish_degraded_wheels_status();
 
     realtime_odometry_publisher_ =
       std::make_shared<realtime_tools::RealtimePublisher<nav_msgs::msg::Odometry>>(
@@ -556,6 +564,7 @@ controller_interface::return_type SwerveController::update_and_write_commands(
             logger,
             "🔄 [SwerveController] Wheel %zu (%s) auto-recovered after stop! Re-enabled for driving.",
             i, wheel_joint_names[i].c_str());
+          publish_degraded_wheels_status();
         }
       }
       else
@@ -693,8 +702,10 @@ controller_interface::return_type SwerveController::update_and_write_commands(
               RCLCPP_ERROR(
                 logger,
                 "[SwerveController] Wheel %zu (%s) rotating in REVERSE for too long. "
-                "Drive cut off, degraded drive mode active.",
+                "Drive cut off, degraded drive mode active. "
+                "Check the motor phase wiring and the 'direction' parameter of that wheel.",
                 i, wheel_joint_names[i].c_str());
+              publish_degraded_wheels_status();
             }
           }
         }
@@ -755,14 +766,18 @@ controller_interface::return_type SwerveController::update_and_write_commands(
                 "⚡ [SwerveController] CRITICAL: Motor on wheel %zu (%s) locked/stalled! "
                 "(cmd: %.2f m/s, actual: %.2f m/s). Automatically cut drive power & activating degraded drive mode!",
                 i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed);
+              publish_degraded_wheels_status();
             }
             else
             {
               RCLCPP_WARN_THROTTLE(
                 logger, *get_node()->get_clock(), 2000,
                 "⚠️ [SwerveController] Wheel %zu (%s) potential stall detected "
-                "(cmd: %.2f m/s, actual: %.2f m/s). Auto-cutoff disabled (enable_auto_fault_cutoff: false).",
-                i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed);
+                "(cmd: %.2f m/s, actual: %.2f m/s). Auto-cutoff disabled (enable_auto_fault_cutoff: false). "
+                "Drive power is NOT cut - to continue on the remaining wheels run "
+                "'just swerve-wheel-off %zu' (0=fl 1=fr 2=rl 3=rr), "
+                "or set enable_auto_fault_cutoff: true to cut it automatically.",
+                i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed, i);
             }
           }
         }
@@ -913,6 +928,7 @@ bool SwerveController::reset()
   reverse_cmd_sign_.fill(0);
   recovery_cooldown_counter_.fill(0);
   reverse_warn_counter_.fill(0);
+  publish_degraded_wheels_status();
 
   TwistStamped zero_twist;
   zero_twist.header.stamp = get_node()->get_clock()->now();
@@ -929,6 +945,17 @@ bool SwerveController::reset()
 CallbackReturn SwerveController::on_shutdown(const rclcpp_lifecycle::State &)
 {
   return CallbackReturn::SUCCESS;
+}
+
+void SwerveController::publish_degraded_wheels_status()
+{
+  if (!degraded_wheels_status_publisher_) {return;}
+  std_msgs::msg::Int32MultiArray message;
+  for (std::size_t i = 0; i < active_wheels_.size(); ++i)
+  {
+    if (!active_wheels_[i]) {message.data.push_back(static_cast<int32_t>(i));}
+  }
+  degraded_wheels_status_publisher_->publish(message);
 }
 
 void SwerveController::halt()

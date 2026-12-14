@@ -18,6 +18,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <queue>
 #include <string>
@@ -260,6 +261,14 @@ protected:
   std::array<int, 4> recovery_cooldown_counter_{{0, 0, 0, 0}};
   std::array<int, 4> reverse_warn_counter_{{0, 0, 0, 0}};
   rclcpp::Subscription<std_msgs::msg::Int32MultiArray>::SharedPtr disabled_wheels_sub_ = nullptr;
+
+  // Latched publisher that reports which wheels are currently inactive
+  // (manually disabled via ~/disabled_wheels or automatically cut off after a
+  // stall / reverse rotation).  `just swerve-wheel-status` reads it.
+  rclcpp::Publisher<std_msgs::msg::Int32MultiArray>::SharedPtr
+    degraded_wheels_status_publisher_ = nullptr;
+
+  void publish_degraded_wheels_status();
 };
 
 }  // namespace swerve_drive_controller
