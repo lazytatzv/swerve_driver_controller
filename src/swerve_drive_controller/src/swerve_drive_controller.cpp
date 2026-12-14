@@ -446,7 +446,7 @@ controller_interface::return_type SwerveController::update_reference_from_subscr
 }
 
 controller_interface::return_type SwerveController::update_and_write_commands(
-  const rclcpp::Time & time, const rclcpp::Duration & /*period*/)
+  const rclcpp::Time & time, const rclcpp::Duration & period)
 {
   auto logger = get_node()->get_logger();
 
@@ -646,6 +646,39 @@ controller_interface::return_type SwerveController::update_and_write_commands(
     {
       wheel_command[i].drive_velocity = 0.0;
       wheel_command[i].drive_angular_velocity = 0.0;
+    }
+  }
+
+  // 4. Steering slew-rate limiter
+  //
+  // ros2_control binds a joint_limits saturation limiter to every position
+  // command interface.  The limiter narrows the accepted position window to
+  // +/- max_velocity * dt around the previous command, so a large steering
+  // step (e.g. right after activation, when the encoder zero point does not
+  // match the commanded angle) is reported as
+  //   "Command of at least one joint is out of limits"
+  // even though the commanded angle itself is inside the URDF position
+  // limits.  Slewing the setpoint here keeps every command inside that
+  // window and avoids violent steering steps on the real chassis.
+  //
+  // The limiter is applied *after* the steering-error velocity scaling above
+  // on purpose: the scaling has to see the requested target angle, otherwise
+  // the chassis would drive on while the wheels are still slewing.
+  if (params_.max_steering_velocity > 0.0)
+  {
+    const double steering_dt = period.seconds();
+    if (steering_dt > 0.0 && steering_dt < 1.0)
+    {
+      const double max_delta = params_.max_steering_velocity * steering_dt;
+      for (std::size_t i = 0; i < 4; i++)
+      {
+        const double delta = wheel_command[i].steering_angle - previous_steering_angles_[i];
+        if (std::abs(delta) > max_delta)
+        {
+          wheel_command[i].steering_angle =
+            previous_steering_angles_[i] + std::copysign(max_delta, delta);
+        }
+      }
     }
   }
 

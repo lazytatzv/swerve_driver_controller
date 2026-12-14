@@ -196,6 +196,13 @@ swerve_drive_controller:
       description: "Whether to enforce physical steering angle limits (cable protection). Default is false for continuous rotation.",
       read_only: true,
     }
+  max_steering_velocity:
+    {
+      type: double,
+      default_value: 0.0,
+      description: "Maximum steering rate in rad/s (joint level). The position setpoint of every steering axis is slewed towards the target by at most max_steering_velocity * period per control cycle. 0.0 means no limit. Keeping this value below the joint velocity limit declared in the URDF avoids the ros2_control 'Command of at least one joint is out of limits' error and prevents violent steering steps.",
+      read_only: false,
+    }
   use_stamped_vel:
     {
       type: bool,

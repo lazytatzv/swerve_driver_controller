@@ -116,6 +116,7 @@ Opens RViz2 pre-configured with RobotModel, TF, and 3D grid display.
 | `enable_steering_angle_limits` | `bool` | `false` | Enable physical steering limit enforcement |
 | `min_steering_angle` | `double` | `-3.14159` | Minimum steering angle in radians (when limits enabled) |
 | `max_steering_angle` | `double` | `3.14159` | Maximum steering angle in radians (when limits enabled) |
+| `max_steering_velocity` | `double` | `0.0` | Maximum steering rate in rad/s (joint level). The position setpoint is slewed towards the target by at most `max_steering_velocity * period` per cycle. `0.0` disables the limiter. Keep it below the joint velocity limit declared in the URDF to avoid the ros2_control `Command of at least one joint is out of limits` error. |
 | `use_stamped_vel` | `bool` | `false` | Accept `TwistStamped` instead of unstamped `Twist` |
 | `cmd_vel_timeout` | `double` | `0.5` | Timeout before stopping robot if no commands received (s) |
 

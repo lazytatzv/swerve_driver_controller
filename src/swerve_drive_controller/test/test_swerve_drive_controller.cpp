@@ -407,6 +407,116 @@ TEST_F(SwerveDriveControllerTest, command_with_zero_timestamp_is_accepted_with_w
   executor.cancel();
 }
 
+TEST_F(SwerveDriveControllerTest, steering_command_is_rate_limited)
+{
+  // max_steering_velocity = 1.0 rad/s with a 10 ms control period allows at
+  // most 0.01 rad of steering movement per cycle.
+  ASSERT_EQ(
+    InitController(
+      wheel_joint_names_, steering_joint_names_,
+      {rclcpp::Parameter("max_steering_velocity", rclcpp::ParameterValue(1.0))}),
+    controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+
+  waitForSetup();
+
+  // Pure rotation requires the wheels to turn by roughly +/- 45 deg, which is
+  // far more than a single control cycle may command.
+  publish_twist(0.0, 0.0, 1.0);
+  controller_->wait_for_twist(executor);
+
+  const double max_delta = 1.0 * 0.01;
+  std::vector<double> previous(steering_pos_cmds_.size(), 0.0);
+  for (int step = 0; step < 150; ++step)
+  {
+    ASSERT_EQ(
+      controller_->update_reference_from_subscribers(
+        rclcpp::Time(0, step * 10000000, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+      controller_interface::return_type::OK);
+    ASSERT_EQ(
+      controller_->update_and_write_commands(
+        rclcpp::Time(0, step * 10000000, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+      controller_interface::return_type::OK);
+
+    for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
+    {
+      const double commanded =
+        command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+      // The setpoint may never move faster than the configured rate.
+      EXPECT_LE(std::abs(commanded - previous[i]), max_delta + 1e-9);
+      previous[i] = commanded;
+    }
+  }
+
+  // After 1.5 s the wheels have to be close to the requested angle, i.e. the
+  // limiter must not block the motion completely.
+  for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
+  {
+    const double commanded =
+      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+    EXPECT_GT(std::abs(commanded), 0.5);
+  }
+
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
+TEST_F(SwerveDriveControllerTest, steering_command_is_not_rate_limited_by_default)
+{
+  // Without max_steering_velocity the controller keeps the old behaviour and
+  // commands the requested angle immediately.
+  ASSERT_EQ(InitController(), controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+
+  waitForSetup();
+
+  publish_twist(0.0, 0.0, 1.0);
+  controller_->wait_for_twist(executor);
+
+  ASSERT_EQ(
+    controller_->update_reference_from_subscribers(
+      rclcpp::Time(0, 0, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+    controller_interface::return_type::OK);
+  ASSERT_EQ(
+    controller_->update_and_write_commands(
+      rclcpp::Time(0, 0, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+    controller_interface::return_type::OK);
+
+  for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
+  {
+    const double commanded =
+      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+    EXPECT_GT(std::abs(commanded), 0.5);
+  }
+
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
 TEST_F(SwerveDriveControllerTest, stall_detection_and_auto_recovery)
 {
   ASSERT_EQ(
