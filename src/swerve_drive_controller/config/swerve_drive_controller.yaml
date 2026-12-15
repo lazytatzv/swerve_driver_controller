@@ -51,3 +51,8 @@ swerve_drive_controller:
     # Time to ramp the drive velocity of a stalled wheel down to zero before
     # the power is cut (only used when enable_auto_fault_cutoff is true).
     stall_cutoff_ramp_sec: 0.5
+    # Per wheel stall detection mask: front_left, front_right, rear_left,
+    # rear_right.  Set an entry to false for a wheel whose ESC does not
+    # broadcast its status (its speed feedback stays 0 and looks exactly
+    # like a locked rotor).
+    stall_detection_wheels: [true, true, true, true]

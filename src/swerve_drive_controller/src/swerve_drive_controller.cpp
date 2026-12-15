@@ -403,6 +403,32 @@ CallbackReturn SwerveController::on_activate(const rclcpp_lifecycle::State &)
   limited_wz_ = 0.0;
   previous_command_timestamp_ = rclcpp::Time(0, 0, RCL_CLOCK_UNINITIALIZED);
   swerveDriveKinematics_.reset_inversion_state();
+
+  // Tell the operator which wheels are excluded from the stall detection.
+  if (params_.stall_detection_wheels.size() == 4)
+  {
+    for (std::size_t i = 0; i < 4; ++i)
+    {
+      if (!params_.stall_detection_wheels[i])
+      {
+        RCLCPP_WARN(
+          logger,
+          "Stall detection is DISABLED for wheel %zu (%s).  A stalled wheel "
+          "of this axis will not be detected and will not be cut off "
+          "automatically.",
+          i, wheel_joint_names[i].c_str());
+      }
+    }
+  }
+  else
+  {
+    RCLCPP_ERROR(
+      logger,
+      "stall_detection_wheels must contain exactly 4 entries (got %zu) - the "
+      "stall detection is disabled for every wheel.",
+      params_.stall_detection_wheels.size());
+  }
+
   RCLCPP_INFO(logger, "Subscriber and publisher are now active.");
   return CallbackReturn::SUCCESS;
 }
@@ -767,8 +793,25 @@ controller_interface::return_type SwerveController::update_and_write_commands(
 
     int stall_limit_cycles = std::max(10, static_cast<int>(params_.stall_timeout_sec * 100.0));
 
+    // The stall detection can be switched off per wheel.  A wheel whose ESC
+    // does not broadcast its status keeps a speed feedback of 0, which is
+    // indistinguishable from a locked rotor - such a wheel would trigger a
+    // false stall warning (and a false power cut) over and over again.
+    const std::vector<bool> & stall_mask = params_.stall_detection_wheels;
+    const bool stall_mask_valid = stall_mask.size() == 4;
+
     for (std::size_t i = 0; i < 4; i++)
     {
+      if (stall_mask_valid && !stall_mask[i])
+      {
+        // Stall detection is disabled for this wheel: never count it as
+        // stalled and never cut its power.
+        stall_counter_[i] = 0;
+        stall_ramping_[i] = false;
+        stall_ramp_remaining_[i] = 0.0;
+        continue;
+      }
+
       if (active_wheels_[i] && wheel_handles_[i].has_value())
       {
         double cmd_speed = std::abs(wheel_command[i].drive_velocity);

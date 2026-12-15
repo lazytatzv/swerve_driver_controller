@@ -744,6 +744,68 @@ TEST_F(SwerveDriveControllerTest, stall_detection_disabled_by_default)
   executor.cancel();
 }
 
+TEST_F(SwerveDriveControllerTest, stall_detection_can_be_disabled_per_wheel)
+{
+  // A wheel whose ESC does not broadcast its status keeps a speed feedback
+  // of 0.  That is indistinguishable from a locked rotor, so the stall
+  // detection has to be switchable off for that single wheel
+  // (issue #253: VESC 3 of the robot does not send its status).
+  ASSERT_EQ(
+    InitController(
+      wheel_joint_names_, steering_joint_names_,
+      {rclcpp::Parameter("enable_auto_fault_cutoff", rclcpp::ParameterValue(true)),
+       rclcpp::Parameter("stall_timeout_sec", rclcpp::ParameterValue(0.5)),
+       rclcpp::Parameter("stall_cutoff_ramp_sec", rclcpp::ParameterValue(0.0)),
+       rclcpp::Parameter(
+         "stall_detection_wheels",
+         rclcpp::ParameterValue(std::vector<bool>{true, true, true, false}))}),
+    controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+
+  waitForSetup();
+
+  publish_twist(1.0, 0.0, 0.0);
+  controller_->wait_for_twist(executor);
+
+  // Wheel 3 (rear-right) does not report any speed, the others drive.
+  wheel_vel_states_[3] = 0.0;
+  wheel_vel_states_[0] = 10.0;
+  wheel_vel_states_[1] = 10.0;
+  wheel_vel_states_[2] = 10.0;
+
+  // Run far beyond the stall timeout.
+  for (int step = 0; step < 100; ++step)
+  {
+    ASSERT_EQ(
+      controller_->update_reference_from_subscribers(
+        rclcpp::Time(0, step * 10000000, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+      controller_interface::return_type::OK);
+    ASSERT_EQ(
+      controller_->update_and_write_commands(
+        rclcpp::Time(0, step * 10000000, RCL_ROS_TIME), rclcpp::Duration::from_seconds(0.01)),
+      controller_interface::return_type::OK);
+  }
+
+  // The wheel without a speed feedback stays active and keeps its command.
+  EXPECT_TRUE(controller_->get_active_wheels()[3]);
+  EXPECT_GT(command_itfs_[3].get_optional().value(), 0.0);
+
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
 TEST_F(SwerveDriveControllerTest, reversed_wheel_is_cut_off_not_inverted)
 {
   ASSERT_EQ(

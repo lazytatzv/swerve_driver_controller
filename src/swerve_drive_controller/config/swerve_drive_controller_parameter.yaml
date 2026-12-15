@@ -247,6 +247,13 @@ swerve_drive_controller:
       description: "Time in seconds over which the drive velocity of a stalled wheel is ramped down to zero before the power is cut and the wheel is added to the degraded list. The ramp is only applied when enable_auto_fault_cutoff is true. 0.0 cuts the power immediately.",
       read_only: false,
     }
+  stall_detection_wheels:
+    {
+      type: bool_array,
+      default_value: [true, true, true, true],
+      description: "Per wheel stall detection mask in the order front_left, front_right, rear_left, rear_right. A wheel whose entry is false is never considered stalled (no warning, no automatic cutoff). Use it for a wheel whose ESC does not broadcast its status: the speed feedback of such a wheel stays 0 and is indistinguishable from a locked rotor. The array must contain exactly 4 entries.",
+      read_only: false,
+    }
   max_linear_acceleration:
     {
       type: double,
