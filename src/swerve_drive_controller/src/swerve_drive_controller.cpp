@@ -835,7 +835,10 @@ controller_interface::return_type SwerveController::update_and_write_commands(
               RCLCPP_ERROR(
                 logger,
                 "⚡ [SwerveController] CRITICAL: Motor on wheel %zu (%s) locked/stalled! "
-                "(cmd: %.2f m/s, actual: %.2f m/s). Automatically cut drive power & activating degraded drive mode!",
+                "(cmd: %.2f m/s, actual: %.2f m/s). Automatically cut drive power & activating degraded drive mode! "
+                "If the wheel turns freely by hand, the ESC probably does not "
+                "broadcast its status (the speed feedback stays 0) - check the "
+                "diagnostics.",
                 i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed);
               publish_degraded_wheels_status();
             }
@@ -847,7 +850,11 @@ controller_interface::return_type SwerveController::update_and_write_commands(
                 "(cmd: %.2f m/s, actual: %.2f m/s). Auto-cutoff disabled (enable_auto_fault_cutoff: false). "
                 "Drive power is NOT cut - to continue on the remaining wheels run "
                 "'just swerve-wheel-off %zu' (0=fl 1=fr 2=rl 3=rr), "
-                "or set enable_auto_fault_cutoff: true to cut it automatically.",
+                "or set enable_auto_fault_cutoff: true to cut it automatically. "
+                "NOTE: an ESC that does not broadcast its status looks exactly "
+                "like a stalled wheel (the speed feedback stays 0) - check the "
+                "diagnostics ('Alive (CAN ping) but no status broadcast') "
+                "before suspecting a mechanical block.",
                 i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed, i);
             }
           }
