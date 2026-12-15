@@ -560,6 +560,8 @@ controller_interface::return_type SwerveController::update_and_write_commands(
           active_wheels_[i] = true;
           stall_counter_[i] = 0;
           recovery_cooldown_counter_[i] = 0;
+          stall_ramping_[i] = false;
+          stall_ramp_remaining_[i] = 0.0;
           RCLCPP_INFO(
             logger,
             "🔄 [SwerveController] Wheel %zu (%s) auto-recovered after stop! Re-enabled for driving.",
@@ -574,6 +576,8 @@ controller_interface::return_type SwerveController::update_and_write_commands(
           stall_counter_[i] = 0;
         }
         recovery_cooldown_counter_[i] = 0;
+        stall_ramping_[i] = false;
+        stall_ramp_remaining_[i] = 0.0;
       }
     }
   }
@@ -791,6 +795,40 @@ controller_interface::return_type SwerveController::update_and_write_commands(
           {
             if (params_.enable_auto_fault_cutoff)
             {
+              // Ramp the drive velocity down to zero before the power is cut
+              // (issue #260).  Cutting the power while the motor is still
+              // pushing against the obstacle causes a sudden current spike
+              // and a hard mechanical stop.
+              const double ramp_total = params_.stall_cutoff_ramp_sec;
+              if (ramp_total > 0.0)
+              {
+                if (!stall_ramping_[i])
+                {
+                  stall_ramping_[i] = true;
+                  stall_ramp_remaining_[i] = ramp_total;
+                  RCLCPP_ERROR(
+                    logger,
+                    "⚡ [SwerveController] Wheel %zu (%s) is stalled "
+                    "(cmd: %.2f m/s, actual: %.2f m/s). Ramping the drive down "
+                    "over %.2f s before the power is cut.",
+                    i, wheel_joint_names[i].c_str(), cmd_speed, actual_speed, ramp_total);
+                }
+
+                const double ramp_dt = period.seconds() > 0.0 ? period.seconds() : 0.01;
+                stall_ramp_remaining_[i] =
+                  std::max(0.0, stall_ramp_remaining_[i] - ramp_dt);
+                const double scale = stall_ramp_remaining_[i] / ramp_total;
+                wheel_command[i].drive_velocity *= scale;
+                wheel_command[i].drive_angular_velocity *= scale;
+
+                if (stall_ramp_remaining_[i] > 0.0)
+                {
+                  // Still ramping: the wheel stays active for now.
+                  continue;
+                }
+              }
+
+              stall_ramping_[i] = false;
               active_wheels_[i] = false;
               wheel_command[i].drive_velocity = 0.0;
               wheel_command[i].drive_angular_velocity = 0.0;
@@ -817,6 +855,18 @@ controller_interface::return_type SwerveController::update_and_write_commands(
         else
         {
           stall_counter_[i] = 0;
+          if (stall_ramping_[i])
+          {
+            // The stall cleared before the ramp finished: cancel the ramp and
+            // drive the wheel normally again.
+            stall_ramping_[i] = false;
+            stall_ramp_remaining_[i] = 0.0;
+            RCLCPP_WARN(
+              logger,
+              "🔄 [SwerveController] Wheel %zu (%s) recovered during the stall "
+              "ramp-down. The drive power is kept.",
+              i, wheel_joint_names[i].c_str());
+          }
         }
       }
     }

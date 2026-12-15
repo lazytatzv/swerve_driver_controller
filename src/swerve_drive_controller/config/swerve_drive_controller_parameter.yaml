@@ -240,6 +240,13 @@ swerve_drive_controller:
       validation: { "swerve_drive_controller::gt<>": [0.0] },
       read_only: false,
     }
+  stall_cutoff_ramp_sec:
+    {
+      type: double,
+      default_value: 0.5,
+      description: "Time in seconds over which the drive velocity of a stalled wheel is ramped down to zero before the power is cut and the wheel is added to the degraded list. The ramp is only applied when enable_auto_fault_cutoff is true. 0.0 cuts the power immediately.",
+      read_only: false,
+    }
   max_linear_acceleration:
     {
       type: double,

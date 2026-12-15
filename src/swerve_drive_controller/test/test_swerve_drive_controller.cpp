@@ -523,7 +523,10 @@ TEST_F(SwerveDriveControllerTest, stall_detection_and_auto_recovery)
     InitController(
       wheel_joint_names_, steering_joint_names_,
       {rclcpp::Parameter("enable_auto_fault_cutoff", rclcpp::ParameterValue(true)),
-       rclcpp::Parameter("stall_timeout_sec", rclcpp::ParameterValue(0.5))}),
+       rclcpp::Parameter("stall_timeout_sec", rclcpp::ParameterValue(0.5)),
+       // Cut the power immediately: the ramp-down is covered by
+       // stall_cutoff_ramps_the_drive_down.
+       rclcpp::Parameter("stall_cutoff_ramp_sec", rclcpp::ParameterValue(0.0))}),
     controller_interface::return_type::OK);
 
   rclcpp::executors::SingleThreadedExecutor executor;
@@ -598,6 +601,92 @@ TEST_F(SwerveDriveControllerTest, stall_detection_and_auto_recovery)
   EXPECT_TRUE(controller_->get_active_wheels()[1]);
 
   // Deactivate and cleanup
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
+TEST_F(SwerveDriveControllerTest, stall_cutoff_ramps_the_drive_down)
+{
+  // Issue #260: before the drive power is cut, the drive velocity of the
+  // stalled wheel is ramped down to zero so the motor does not stop while
+  // it is still pushing against the obstacle.
+  constexpr double kRampSec = 0.2;   // 20 control cycles at 100 Hz
+  constexpr int kStallLimitCycles = 50;  // stall_timeout_sec = 0.5 s
+
+  ASSERT_EQ(
+    InitController(
+      wheel_joint_names_, steering_joint_names_,
+      {rclcpp::Parameter("enable_auto_fault_cutoff", rclcpp::ParameterValue(true)),
+       rclcpp::Parameter("stall_timeout_sec", rclcpp::ParameterValue(0.5)),
+       rclcpp::Parameter("stall_cutoff_ramp_sec", rclcpp::ParameterValue(kRampSec))}),
+    controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+
+  waitForSetup();
+
+  publish_twist(1.0, 0.0, 0.0);
+  controller_->wait_for_twist(executor);
+
+  // Wheel 1 (front-right) is locked, the others drive normally.
+  wheel_vel_states_[1] = 0.0;
+  wheel_vel_states_[0] = 10.0;
+  wheel_vel_states_[2] = 10.0;
+  wheel_vel_states_[3] = 10.0;
+
+  const auto step = [&](int index) {
+      const rclcpp::Time stamp(index / 100, (index % 100) * 10000000, RCL_ROS_TIME);
+      EXPECT_EQ(
+        controller_->update_reference_from_subscribers(stamp, rclcpp::Duration::from_seconds(0.01)),
+        controller_interface::return_type::OK);
+      EXPECT_EQ(
+        controller_->update_and_write_commands(stamp, rclcpp::Duration::from_seconds(0.01)),
+        controller_interface::return_type::OK);
+    };
+
+  // Before the stall timeout expires the wheel is driven normally.
+  for (int i = 0; i < kStallLimitCycles; ++i) {
+    step(i);
+  }
+  EXPECT_TRUE(controller_->get_active_wheels()[1]);
+  EXPECT_GT(command_itfs_[1].get_optional().value(), 0.0);
+
+  // The stall is confirmed: the ramp-down starts and the commanded velocity
+  // decreases step by step, but the wheel is still active.
+  double previous = command_itfs_[1].get_optional().value();
+  int ramp_steps = 0;
+  for (int i = kStallLimitCycles; i < kStallLimitCycles + static_cast<int>(kRampSec * 100); ++i) {
+    step(i);
+    const double current = command_itfs_[1].get_optional().value();
+    EXPECT_LE(current, previous + 1e-9) << "the ramp-down must not increase the command";
+    if (current < previous) {
+      ++ramp_steps;
+    }
+    previous = current;
+    if (!controller_->get_active_wheels()[1]) {
+      break;
+    }
+  }
+  EXPECT_GT(ramp_steps, 0) << "the drive velocity must be ramped down gradually";
+  // After the ramp the wheel is cut off and its command is zero.
+  EXPECT_FALSE(controller_->get_active_wheels()[1]);
+  EXPECT_DOUBLE_EQ(command_itfs_[1].get_optional().value(), 0.0);
+  // The healthy wheels keep driving.
+  EXPECT_TRUE(controller_->get_active_wheels()[0]);
+  EXPECT_TRUE(controller_->get_active_wheels()[2]);
+  EXPECT_TRUE(controller_->get_active_wheels()[3]);
+
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
   state = controller_->get_node()->cleanup();

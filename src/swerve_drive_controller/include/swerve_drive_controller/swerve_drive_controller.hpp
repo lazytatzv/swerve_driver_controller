@@ -260,6 +260,11 @@ protected:
   std::array<int, 4> reverse_cmd_sign_{{0, 0, 0, 0}};
   std::array<int, 4> recovery_cooldown_counter_{{0, 0, 0, 0}};
   std::array<int, 4> reverse_warn_counter_{{0, 0, 0, 0}};
+  // Ramp-down state of a stalled wheel: while a wheel is ramping down its
+  // drive velocity is scaled towards zero before the power is cut, so the
+  // motor is not stopped while it is still pushing against the obstacle.
+  std::array<bool, 4> stall_ramping_{{false, false, false, false}};
+  std::array<double, 4> stall_ramp_remaining_{{0.0, 0.0, 0.0, 0.0}};
   rclcpp::Subscription<std_msgs::msg::Int32MultiArray>::SharedPtr disabled_wheels_sub_ = nullptr;
 
   // Latched publisher that reports which wheels are currently inactive
