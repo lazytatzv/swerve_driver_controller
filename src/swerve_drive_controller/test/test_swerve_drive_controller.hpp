@@ -175,9 +175,11 @@ protected:
   void assignResources()
   {
     std::vector<hardware_interface::LoanedStateInterface> state_ifs;
-    state_ifs.reserve(wheel_vel_states_.size() + steering_pos_states_.size());
+    state_ifs.reserve(
+      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
     state_itfs_.clear();
-    state_itfs_.reserve(wheel_vel_states_.size() + steering_pos_states_.size());
+    state_itfs_.reserve(
+      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
     std::vector<hardware_interface::LoanedCommandInterface> command_ifs;
     command_ifs.reserve(wheel_vel_cmds_.size() + steering_pos_cmds_.size());
     command_itfs_.clear();
@@ -185,7 +187,8 @@ protected:
 
     // Clear and reserve storage for shared_ptrs to keep interfaces alive
     state_interface_ptrs_.clear();
-    state_interface_ptrs_.reserve(wheel_vel_states_.size() + steering_pos_states_.size());
+    state_interface_ptrs_.reserve(
+      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
     command_interface_ptrs_.clear();
     command_interface_ptrs_.reserve(wheel_vel_cmds_.size() + steering_pos_cmds_.size());
 
@@ -213,6 +216,19 @@ protected:
         wheel_joint_names_[i], HW_IF_VELOCITY, &wheel_vel_cmds_[i]);
       command_interface_ptrs_.push_back(cmd_ptr);
       command_ifs.emplace_back(hardware_interface::LoanedCommandInterface(cmd_ptr));
+    }
+
+    // ESC feedback validity interfaces (use_feedback_validity: true)
+    for (size_t i = 0; i < feedback_ok_states_.size(); ++i)
+    {
+      state_itfs_.emplace_back(
+        hardware_interface::StateInterface(
+          wheel_joint_names_[i], "feedback_ok", &feedback_ok_states_[i]));
+
+      auto state_ptr = std::make_shared<hardware_interface::StateInterface>(
+        wheel_joint_names_[i], "feedback_ok", &feedback_ok_states_[i]);
+      state_interface_ptrs_.push_back(state_ptr);
+      state_ifs.emplace_back(hardware_interface::LoanedStateInterface(state_ptr));
     }
 
     // Steering position interfaces
@@ -306,6 +322,7 @@ protected:
   }
 
   std::vector<double> wheel_vel_states_ = {1.0, 1.0, 1.0, 1.0};
+  std::vector<double> feedback_ok_states_ = {1.0, 1.0, 1.0, 1.0};
   std::vector<double> wheel_vel_cmds_ = {0.0, 0.0, 0.0, 0.0};
   std::vector<double> steering_pos_states_ = {0.0, 0.0, 0.0, 0.0};
   std::vector<double> steering_pos_cmds_ = {0.0, 0.0, 0.0, 0.0};

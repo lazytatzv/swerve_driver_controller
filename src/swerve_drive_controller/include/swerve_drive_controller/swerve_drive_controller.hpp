@@ -19,7 +19,9 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <string>
 #include <vector>
@@ -64,10 +66,14 @@ public:
 
   void set_velocity(double velocity);
   double get_feedback();
+  void set_feedback_ok(
+    std::optional<std::reference_wrapper<const hardware_interface::LoanedStateInterface>> feedback_ok);
+  bool feedback_is_valid() const;
 
 private:
   std::reference_wrapper<hardware_interface::LoanedCommandInterface> velocity_;
   std::reference_wrapper<const hardware_interface::LoanedStateInterface> feedback_;
+  std::optional<std::reference_wrapper<const hardware_interface::LoanedStateInterface>> feedback_ok_;
   std::string name_;
 };
 

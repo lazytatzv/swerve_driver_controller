@@ -13,6 +13,8 @@
 
 #include "test_swerve_drive_controller.hpp"
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 #include <random>
 #include "controller_interface/controller_interface_base.hpp"
@@ -798,6 +800,98 @@ TEST_F(SwerveDriveControllerTest, stall_detection_can_be_disabled_per_wheel)
   // The wheel without a speed feedback stays active and keeps its command.
   EXPECT_TRUE(controller_->get_active_wheels()[3]);
   EXPECT_GT(command_itfs_[3].get_optional().value(), 0.0);
+
+  state = controller_->get_node()->deactivate();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
+  state = controller_->get_node()->cleanup();
+  ASSERT_EQ(state.id(), State::PRIMARY_STATE_UNCONFIGURED);
+  executor.cancel();
+}
+
+TEST_F(SwerveDriveControllerTest, feedback_validity_is_requested_from_the_hardware)
+{
+  ASSERT_EQ(
+    InitController(
+      wheel_joint_names_, steering_joint_names_,
+      {rclcpp::Parameter("use_feedback_validity", rclcpp::ParameterValue(true))}),
+    controller_interface::return_type::OK);
+  ASSERT_EQ(controller_->on_configure(rclcpp_lifecycle::State()), NODE_SUCCESS);
+
+  const auto names = controller_->state_interface_configuration().names;
+  // 4 wheel velocities + 4 steering positions + 4 feedback validity flags
+  EXPECT_EQ(names.size(), 12u);
+  for (const auto & joint : wheel_joint_names_)
+  {
+    EXPECT_NE(
+      std::find(names.begin(), names.end(), joint + "/feedback_ok"), names.end());
+  }
+}
+
+TEST_F(SwerveDriveControllerTest, missing_feedback_is_not_a_stall)
+{
+  // Issue #253 follow-up: a dropped ESC status frame leaves the wheel
+  // velocity at 0, which used to look like a locked rotor and cut the
+  // drive.  With feedback_ok the controller must skip the stall check
+  // while the feedback is missing, and resume it when the status returns.
+  ASSERT_EQ(
+    InitController(
+      wheel_joint_names_, steering_joint_names_,
+      {rclcpp::Parameter("enable_auto_fault_cutoff", rclcpp::ParameterValue(true)),
+       rclcpp::Parameter("stall_timeout_sec", rclcpp::ParameterValue(0.5)),
+       rclcpp::Parameter("stall_cutoff_ramp_sec", rclcpp::ParameterValue(0.0)),
+       rclcpp::Parameter("use_feedback_validity", rclcpp::ParameterValue(true))}),
+    controller_interface::return_type::OK);
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(controller_->get_node()->get_node_base_interface());
+
+  auto state = controller_->get_node()->configure();
+  ASSERT_EQ(State::PRIMARY_STATE_INACTIVE, state.id());
+  assignResources();
+
+  state = controller_->get_node()->activate();
+  ASSERT_EQ(State::PRIMARY_STATE_ACTIVE, state.id());
+  waitForSetup();
+
+  publish_twist(1.0, 0.0, 0.0);
+  controller_->wait_for_twist(executor);
+
+  // Wheel 1 reports 0 m/s, but it also says "no fresh feedback".  The
+  // other three wheels are valid and moving.
+  wheel_vel_states_[1] = 0.0;
+  feedback_ok_states_[1] = 0.0;
+  wheel_vel_states_[0] = 10.0;
+  wheel_vel_states_[2] = 10.0;
+  wheel_vel_states_[3] = 10.0;
+
+  const auto step = [&](int index) {
+      const rclcpp::Time stamp(index / 100, (index % 100) * 10000000, RCL_ROS_TIME);
+      EXPECT_EQ(
+        controller_->update_reference_from_subscribers(stamp, rclcpp::Duration::from_seconds(0.01)),
+        controller_interface::return_type::OK);
+      EXPECT_EQ(
+        controller_->update_and_write_commands(stamp, rclcpp::Duration::from_seconds(0.01)),
+        controller_interface::return_type::OK);
+    };
+
+  for (int i = 0; i < 100; ++i)
+  {
+    step(i);
+  }
+
+  // No false stall: the wheel stays enabled and keeps its command.
+  EXPECT_TRUE(controller_->get_active_wheels()[1]);
+  EXPECT_GT(command_itfs_[1].get_optional().value(), 0.0);
+
+  // The status comes back and the wheel is really locked: now the normal
+  // stall protection has to act.
+  feedback_ok_states_[1] = 1.0;
+  for (int i = 100; i < 180; ++i)
+  {
+    step(i);
+  }
+  EXPECT_FALSE(controller_->get_active_wheels()[1]);
+  EXPECT_DOUBLE_EQ(command_itfs_[1].get_optional().value(), 0.0);
 
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);

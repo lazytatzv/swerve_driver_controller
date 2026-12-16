@@ -57,6 +57,24 @@ void Wheel::set_velocity(double velocity) { static_cast<void>(velocity_.get().se
 
 double Wheel::get_feedback() { return Wheel::feedback_.get().get_optional().value(); }
 
+void Wheel::set_feedback_ok(
+  std::optional<std::reference_wrapper<const hardware_interface::LoanedStateInterface>> feedback_ok)
+{
+  feedback_ok_ = feedback_ok;
+}
+
+bool Wheel::feedback_is_valid() const
+{
+  // Hardware that does not export a feedback_ok interface keeps the old
+  // behaviour (the velocity is treated as a measurement).
+  if (!feedback_ok_.has_value())
+  {
+    return true;
+  }
+  const auto value = feedback_ok_->get().get_optional();
+  return value.has_value() && value.value() > 0.5;
+}
+
 Axle::Axle(
   std::reference_wrapper<hardware_interface::LoanedCommandInterface> position,
   std::reference_wrapper<const hardware_interface::LoanedStateInterface> feedback, std::string name)
@@ -124,6 +142,13 @@ InterfaceConfiguration SwerveController::state_interface_configuration() const
   conf_names.push_back(params_.front_right_axle_joint + "/" + HW_IF_POSITION);
   conf_names.push_back(params_.rear_left_axle_joint + "/" + HW_IF_POSITION);
   conf_names.push_back(params_.rear_right_axle_joint + "/" + HW_IF_POSITION);
+  if (params_.use_feedback_validity)
+  {
+    conf_names.push_back(params_.front_left_wheel_joint + "/feedback_ok");
+    conf_names.push_back(params_.front_right_wheel_joint + "/feedback_ok");
+    conf_names.push_back(params_.rear_left_wheel_joint + "/feedback_ok");
+    conf_names.push_back(params_.rear_right_wheel_joint + "/feedback_ok");
+  }
   return {interface_configuration_type::INDIVIDUAL, conf_names};
 }
 
@@ -376,6 +401,34 @@ CallbackReturn SwerveController::on_activate(const rclcpp_lifecycle::State &)
       return CallbackReturn::ERROR;
     }
     wheel_handles_[i]->set_velocity(0.0);
+  }
+
+  if (params_.use_feedback_validity)
+  {
+    for (std::size_t i = 0; i < wheel_handles_.size(); ++i)
+    {
+      auto feedback_ok = std::find_if(
+        state_interfaces_.begin(), state_interfaces_.end(),
+        [this, i](const auto & interface)
+        {
+          return interface.get_prefix_name() == wheel_joint_names[i] &&
+          interface.get_interface_name() == "feedback_ok";
+        });
+      if (feedback_ok == state_interfaces_.end())
+      {
+        RCLCPP_ERROR(
+          logger,
+          "use_feedback_validity is true but %s/feedback_ok is not exported by the "
+          "hardware interface - cannot tell a missing status frame from a stalled wheel",
+          wheel_joint_names[i].c_str());
+        return CallbackReturn::ERROR;
+      }
+      wheel_handles_[i]->set_feedback_ok(std::ref(*feedback_ok));
+    }
+    RCLCPP_INFO(
+      logger,
+      "Stall/reverse detection skips a wheel while its ESC feedback is missing "
+      "(feedback_ok interface enabled)");
   }
 
   for (std::size_t i = 0; i < axle_handles_.size(); ++i)
@@ -722,6 +775,16 @@ controller_interface::return_type SwerveController::update_and_write_commands(
     {
       if (active_wheels_[i] && wheel_handles_[i].has_value())
       {
+        if (!wheel_handles_[i]->feedback_is_valid())
+        {
+          // No fresh telemetry: the velocity is the "missing feedback"
+          // fallback, not a measurement.  Do not accuse the wheel of
+          // running backwards because of it.
+          reverse_counter_[i] = 0;
+          reverse_cmd_sign_[i] = 0;
+          reverse_grace_[i] = 0;
+          continue;
+        }
         double cmd_v = wheel_command[i].drive_velocity;
         double meas_v = wheel_handles_[i]->get_feedback() * params_.wheel_radius;
         double steering_error = std::abs(
@@ -785,6 +848,7 @@ controller_interface::return_type SwerveController::update_and_write_commands(
     for (std::size_t j = 0; j < 4; ++j)
     {
       if (wheel_handles_[j].has_value() &&
+          wheel_handles_[j]->feedback_is_valid() &&
           std::abs(wheel_handles_[j]->get_feedback() * params_.wheel_radius) > 0.20)
       {
         moving_wheels++;
@@ -814,6 +878,23 @@ controller_interface::return_type SwerveController::update_and_write_commands(
 
       if (active_wheels_[i] && wheel_handles_[i].has_value())
       {
+        if (!wheel_handles_[i]->feedback_is_valid())
+        {
+          // The ESC stopped broadcasting status (or the CAN bridge dropped
+          // the frames).  Its velocity is 0/frozen, which looks exactly
+          // like a locked rotor.  Skip the stall check instead of cutting
+          // the drive of a wheel that may be running fine.
+          stall_counter_[i] = 0;
+          stall_ramping_[i] = false;
+          stall_ramp_remaining_[i] = 0.0;
+          RCLCPP_WARN_THROTTLE(
+            logger, *get_node()->get_clock(), 2000,
+            "⚠️ [SwerveController] Wheel %zu (%s): no fresh ESC feedback "
+            "(feedback_ok=0). Stall detection is skipped; check the VESC "
+            "'Send Status Over CAN' setting and the CAN bridge.",
+            i, wheel_joint_names[i].c_str());
+          continue;
+        }
         double cmd_speed = std::abs(wheel_command[i].drive_velocity);
         double actual_speed = std::abs(wheel_handles_[i]->get_feedback() * params_.wheel_radius);
         double speed_error = std::abs(cmd_speed - actual_speed);
