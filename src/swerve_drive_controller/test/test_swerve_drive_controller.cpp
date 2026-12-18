@@ -294,12 +294,12 @@ TEST_F(SwerveDriveControllerTest, deactivate_then_activate)
   std::vector<double> expected_steering_pos_cmds = {0.0, 0.0, 0.0, 0.0};
   for (size_t i = 0; i < wheel_vel_cmds_.size(); i++)
   {
-    EXPECT_DOUBLE_EQ(command_itfs_[i].get_optional().value(), expected_wheel_vel_cmds[i]);
+    EXPECT_DOUBLE_EQ(command_itfs_[i]->get_optional().value(), expected_wheel_vel_cmds[i]);
   }
   for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
   {
     EXPECT_DOUBLE_EQ(
-      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value(),
+      command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value(),
       expected_steering_pos_cmds[i]);
   }
 
@@ -316,7 +316,7 @@ TEST_F(SwerveDriveControllerTest, deactivate_then_activate)
     controller_interface::return_type::OK);
   for (size_t i = 0; i < command_itfs_.size(); i++)
   {
-    EXPECT_EQ(command_itfs_[i].get_optional().value(), 0.0);
+    EXPECT_EQ(command_itfs_[i]->get_optional().value(), 0.0);
   }
 
   state = controller_->get_node()->activate();
@@ -326,7 +326,7 @@ TEST_F(SwerveDriveControllerTest, deactivate_then_activate)
 
   for (size_t i = 0; i < command_itfs_.size(); i++)
   {
-    EXPECT_EQ(command_itfs_[i].get_optional().value(), 0.0);
+    EXPECT_EQ(command_itfs_[i]->get_optional().value(), 0.0);
   }
 
   publish_twist(1.0, 0.0, 0.0);  // Forward motion
@@ -342,12 +342,12 @@ TEST_F(SwerveDriveControllerTest, deactivate_then_activate)
     controller_interface::return_type::OK);
   for (size_t i = 0; i < wheel_vel_cmds_.size(); i++)
   {
-    EXPECT_DOUBLE_EQ(command_itfs_[i].get_optional().value(), expected_wheel_vel_cmds[i]);
+    EXPECT_DOUBLE_EQ(command_itfs_[i]->get_optional().value(), expected_wheel_vel_cmds[i]);
   }
   for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
   {
     EXPECT_DOUBLE_EQ(
-      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value(),
+      command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value(),
       expected_steering_pos_cmds[i]);
   }
 
@@ -392,12 +392,12 @@ TEST_F(SwerveDriveControllerTest, command_with_zero_timestamp_is_accepted_with_w
   std::vector<double> expected_steering_pos_cmds = {0.0, 0.0, 0.0, 0.0};
   for (size_t i = 0; i < wheel_vel_cmds_.size(); i++)
   {
-    EXPECT_DOUBLE_EQ(command_itfs_[i].get_optional().value(), expected_wheel_vel_cmds[i]);
+    EXPECT_DOUBLE_EQ(command_itfs_[i]->get_optional().value(), expected_wheel_vel_cmds[i]);
   }
   for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
   {
     EXPECT_DOUBLE_EQ(
-      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value(),
+      command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value(),
       expected_steering_pos_cmds[i]);
   }
 
@@ -452,7 +452,7 @@ TEST_F(SwerveDriveControllerTest, steering_command_is_rate_limited)
     for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
     {
       const double commanded =
-        command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+        command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value();
       // The setpoint may never move faster than the configured rate.
       EXPECT_LE(std::abs(commanded - previous[i]), max_delta + 1e-9);
       previous[i] = commanded;
@@ -464,7 +464,7 @@ TEST_F(SwerveDriveControllerTest, steering_command_is_rate_limited)
   for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
   {
     const double commanded =
-      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+      command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value();
     EXPECT_GT(std::abs(commanded), 0.5);
   }
 
@@ -508,7 +508,7 @@ TEST_F(SwerveDriveControllerTest, steering_command_is_not_rate_limited_by_defaul
   for (size_t i = 0; i < steering_pos_cmds_.size(); i++)
   {
     const double commanded =
-      command_itfs_[i + wheel_vel_cmds_.size()].get_optional().value();
+      command_itfs_[i + wheel_vel_cmds_.size()]->get_optional().value();
     EXPECT_GT(std::abs(commanded), 0.5);
   }
 
@@ -555,10 +555,10 @@ TEST_F(SwerveDriveControllerTest, stall_detection_and_auto_recovery)
 
   // Simulate Wheel 1 (front-right) locked rotor/stalled (torque applied but actual velocity is 0.0)
   // while other wheels (0, 2, 3) are moving at 10.0 rad/s (1.0 m/s)
-  wheel_vel_states_[1] = 0.0;
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[2] = 10.0;
-  wheel_vel_states_[3] = 10.0;
+  wheel_vel_states_[1]->set_value(0.0);
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(10.0);
+  wheel_vel_states_[3]->set_value(10.0);
 
   // Step 70 cycles (> 50 cycles required for 0.5s stall cutoff)
   for (int step = 0; step < 70; ++step)
@@ -580,7 +580,7 @@ TEST_F(SwerveDriveControllerTest, stall_detection_and_auto_recovery)
   EXPECT_TRUE(controller_->get_active_wheels()[2]);
   EXPECT_TRUE(controller_->get_active_wheels()[3]);
   // Commanded velocity to wheel 1 must be cut to 0.0 to prevent motor burnout
-  EXPECT_DOUBLE_EQ(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_DOUBLE_EQ(command_itfs_[1]->get_optional().value(), 0.0);
 
   // Now the robot stops: publish 0 velocity
   publish_twist(0.0, 0.0, 0.0);
@@ -642,10 +642,10 @@ TEST_F(SwerveDriveControllerTest, stall_cutoff_ramps_the_drive_down)
   controller_->wait_for_twist(executor);
 
   // Wheel 1 (front-right) is locked, the others drive normally.
-  wheel_vel_states_[1] = 0.0;
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[2] = 10.0;
-  wheel_vel_states_[3] = 10.0;
+  wheel_vel_states_[1]->set_value(0.0);
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(10.0);
+  wheel_vel_states_[3]->set_value(10.0);
 
   const auto step = [&](int index) {
       const rclcpp::Time stamp(index / 100, (index % 100) * 10000000, RCL_ROS_TIME);
@@ -662,15 +662,15 @@ TEST_F(SwerveDriveControllerTest, stall_cutoff_ramps_the_drive_down)
     step(i);
   }
   EXPECT_TRUE(controller_->get_active_wheels()[1]);
-  EXPECT_GT(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_GT(command_itfs_[1]->get_optional().value(), 0.0);
 
   // The stall is confirmed: the ramp-down starts and the commanded velocity
   // decreases step by step, but the wheel is still active.
-  double previous = command_itfs_[1].get_optional().value();
+  double previous = command_itfs_[1]->get_optional().value();
   int ramp_steps = 0;
   for (int i = kStallLimitCycles; i < kStallLimitCycles + static_cast<int>(kRampSec * 100); ++i) {
     step(i);
-    const double current = command_itfs_[1].get_optional().value();
+    const double current = command_itfs_[1]->get_optional().value();
     EXPECT_LE(current, previous + 1e-9) << "the ramp-down must not increase the command";
     if (current < previous) {
       ++ramp_steps;
@@ -683,7 +683,7 @@ TEST_F(SwerveDriveControllerTest, stall_cutoff_ramps_the_drive_down)
   EXPECT_GT(ramp_steps, 0) << "the drive velocity must be ramped down gradually";
   // After the ramp the wheel is cut off and its command is zero.
   EXPECT_FALSE(controller_->get_active_wheels()[1]);
-  EXPECT_DOUBLE_EQ(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_DOUBLE_EQ(command_itfs_[1]->get_optional().value(), 0.0);
   // The healthy wheels keep driving.
   EXPECT_TRUE(controller_->get_active_wheels()[0]);
   EXPECT_TRUE(controller_->get_active_wheels()[2]);
@@ -717,10 +717,10 @@ TEST_F(SwerveDriveControllerTest, stall_detection_disabled_by_default)
   controller_->wait_for_twist(executor);
 
   // Simulate Wheel 1 locked rotor while others drive
-  wheel_vel_states_[1] = 0.0;
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[2] = 10.0;
-  wheel_vel_states_[3] = 10.0;
+  wheel_vel_states_[1]->set_value(0.0);
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(10.0);
+  wheel_vel_states_[3]->set_value(10.0);
 
   // Run 100 cycles (>1.0s)
   for (int step = 0; step < 100; ++step)
@@ -737,7 +737,7 @@ TEST_F(SwerveDriveControllerTest, stall_detection_disabled_by_default)
 
   // Wheel 1 MUST remain active when cutoff is disabled!
   EXPECT_TRUE(controller_->get_active_wheels()[1]);
-  EXPECT_GT(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_GT(command_itfs_[1]->get_optional().value(), 0.0);
 
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
@@ -779,10 +779,10 @@ TEST_F(SwerveDriveControllerTest, stall_detection_can_be_disabled_per_wheel)
   controller_->wait_for_twist(executor);
 
   // Wheel 3 (rear-right) does not report any speed, the others drive.
-  wheel_vel_states_[3] = 0.0;
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[1] = 10.0;
-  wheel_vel_states_[2] = 10.0;
+  wheel_vel_states_[3]->set_value(0.0);
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[1]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(10.0);
 
   // Run far beyond the stall timeout.
   for (int step = 0; step < 100; ++step)
@@ -799,7 +799,7 @@ TEST_F(SwerveDriveControllerTest, stall_detection_can_be_disabled_per_wheel)
 
   // The wheel without a speed feedback stays active and keeps its command.
   EXPECT_TRUE(controller_->get_active_wheels()[3]);
-  EXPECT_GT(command_itfs_[3].get_optional().value(), 0.0);
+  EXPECT_GT(command_itfs_[3]->get_optional().value(), 0.0);
 
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
@@ -858,11 +858,11 @@ TEST_F(SwerveDriveControllerTest, missing_feedback_is_not_a_stall)
 
   // Wheel 1 reports 0 m/s, but it also says "no fresh feedback".  The
   // other three wheels are valid and moving.
-  wheel_vel_states_[1] = 0.0;
-  feedback_ok_states_[1] = 0.0;
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[2] = 10.0;
-  wheel_vel_states_[3] = 10.0;
+  wheel_vel_states_[1]->set_value(0.0);
+  feedback_ok_states_[1]->set_value(0.0);
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(10.0);
+  wheel_vel_states_[3]->set_value(10.0);
 
   const auto step = [&](int index) {
       const rclcpp::Time stamp(index / 100, (index % 100) * 10000000, RCL_ROS_TIME);
@@ -881,17 +881,17 @@ TEST_F(SwerveDriveControllerTest, missing_feedback_is_not_a_stall)
 
   // No false stall: the wheel stays enabled and keeps its command.
   EXPECT_TRUE(controller_->get_active_wheels()[1]);
-  EXPECT_GT(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_GT(command_itfs_[1]->get_optional().value(), 0.0);
 
   // The status comes back and the wheel is really locked: now the normal
   // stall protection has to act.
-  feedback_ok_states_[1] = 1.0;
+  feedback_ok_states_[1]->set_value(1.0);
   for (int i = 100; i < 180; ++i)
   {
     step(i);
   }
   EXPECT_FALSE(controller_->get_active_wheels()[1]);
-  EXPECT_DOUBLE_EQ(command_itfs_[1].get_optional().value(), 0.0);
+  EXPECT_DOUBLE_EQ(command_itfs_[1]->get_optional().value(), 0.0);
 
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
@@ -924,10 +924,10 @@ TEST_F(SwerveDriveControllerTest, reversed_wheel_is_cut_off_not_inverted)
   controller_->wait_for_twist(executor);
 
   // Wheel 2 spins backwards at full speed while the others follow the command.
-  wheel_vel_states_[0] = 10.0;
-  wheel_vel_states_[1] = 10.0;
-  wheel_vel_states_[2] = -10.0;
-  wheel_vel_states_[3] = 10.0;
+  wheel_vel_states_[0]->set_value(10.0);
+  wheel_vel_states_[1]->set_value(10.0);
+  wheel_vel_states_[2]->set_value(-10.0);
+  wheel_vel_states_[3]->set_value(10.0);
 
   // Short glitch (< 30 cycles) must NOT disable the wheel
   for (int step = 0; step < 20; ++step)
@@ -960,7 +960,7 @@ TEST_F(SwerveDriveControllerTest, reversed_wheel_is_cut_off_not_inverted)
   EXPECT_TRUE(controller_->get_active_wheels()[1]);
   EXPECT_TRUE(controller_->get_active_wheels()[3]);
   // Drive command is cut to 0, never sign-flipped
-  EXPECT_DOUBLE_EQ(command_itfs_[2].get_optional().value(), 0.0);
+  EXPECT_DOUBLE_EQ(command_itfs_[2]->get_optional().value(), 0.0);
 
   state = controller_->get_node()->deactivate();
   ASSERT_EQ(state.id(), State::PRIMARY_STATE_INACTIVE);
@@ -1021,17 +1021,17 @@ TEST_F(SwerveDriveControllerTest, degraded_mode_wheel_commands_and_passive_caste
     controller_interface::return_type::OK);
 
   // 1. Active wheels (0, 1, 3) must be actively commanded to drive
-  EXPECT_GT(std::abs(command_itfs_[0].get_optional().value()), 5.0);
-  EXPECT_GT(std::abs(command_itfs_[1].get_optional().value()), 5.0);
-  EXPECT_GT(std::abs(command_itfs_[3].get_optional().value()), 5.0);
+  EXPECT_GT(std::abs(command_itfs_[0]->get_optional().value()), 5.0);
+  EXPECT_GT(std::abs(command_itfs_[1]->get_optional().value()), 5.0);
+  EXPECT_GT(std::abs(command_itfs_[3]->get_optional().value()), 5.0);
 
   // 2. Disabled wheel (2) must have DRIVE velocity 0.0 (no torque, motor safe)
-  EXPECT_DOUBLE_EQ(command_itfs_[2].get_optional().value(), 0.0);
+  EXPECT_DOUBLE_EQ(command_itfs_[2]->get_optional().value(), 0.0);
 
   // 3. Disabled wheel (2) steering position command must be aligned with velocity vector
   // so it rolls along freely like a passive caster!
   double expected_steer = std::atan2(0.5, 1.0);
-  EXPECT_NEAR(command_itfs_[2 + 4].get_optional().value(), expected_steer, 1e-2);
+  EXPECT_NEAR(command_itfs_[2 + 4]->get_optional().value(), expected_steer, 1e-2);
 
   // Deactivate and cleanup
   state = controller_->get_node()->deactivate();
@@ -1132,7 +1132,7 @@ protected:
     const double vx = 1.0, vy = 0.5, radius = 0.1;
     publish_twist(vx, vy, 0.0);
     controller_->wait_for_twist(executor);
-    for (std::size_t i = 0; i < 4; ++i) wheel_vel_states_[i] = 0.0;
+    for (std::size_t i = 0; i < 4; ++i) wheel_vel_states_[i]->set_value(0.0);
 
     double plant_vx = vx;
     std::array<double, 4> lagged_{{0.0, 0.0, 0.0, 0.0}};
@@ -1154,24 +1154,24 @@ protected:
       // Plant: steering and healthy drive motors follow their commands perfectly
       for (std::size_t i = 0; i < 4; ++i)
       {
-        steering_pos_states_[i] = command_itfs_[4 + i].get_optional().value();
-        const double cmd = command_itfs_[i].get_optional().value();
+        steering_pos_states_[i]->set_value(command_itfs_[4 + i]->get_optional().value());
+        const double cmd = command_itfs_[i]->get_optional().value();
         const double roll =
-          (plant_vx * std::cos(steering_pos_states_[i]) + vy * std::sin(steering_pos_states_[i])) / radius;
-        wheel_vel_states_[i] = cmd;
+          (plant_vx * std::cos(steering_pos_states_[i]->get_optional().value()) + vy * std::sin(steering_pos_states_[i]->get_optional().value())) / radius;
+        wheel_vel_states_[i]->set_value(cmd);
         if (fault == Fault::HEALTHY_LAGGING_WITH_REVERSAL)
         {
           // Healthy motor with a first-order lag (tau = 1.0 s, i.e. slow reversal)
           lagged_[i] += (cmd - lagged_[i]) * (0.01 / 1.0);
-          wheel_vel_states_[i] = lagged_[i];
+          wheel_vel_states_[i]->set_value(lagged_[i]);
         }
         if (i == faulty && step >= 20)
         {
           switch (fault)
           {
-            case Fault::DEAD_FREE_ROLLING: wheel_vel_states_[i] = roll; break;
-            case Fault::REVERSED: wheel_vel_states_[i] = (cmd != 0.0) ? -cmd : roll; break;
-            case Fault::LOCKED: wheel_vel_states_[i] = 0.0; break;
+            case Fault::DEAD_FREE_ROLLING: wheel_vel_states_[i]->set_value(roll); break;
+            case Fault::REVERSED: wheel_vel_states_[i]->set_value((cmd != 0.0) ? -cmd : roll); break;
+            case Fault::LOCKED: wheel_vel_states_[i]->set_value(0.0); break;
             case Fault::HEALTHY_LAGGING_WITH_REVERSAL: break;
           }
         }
@@ -1179,7 +1179,7 @@ protected:
     }
 
     std::array<double, 4> out{};
-    for (std::size_t i = 0; i < 4; ++i) out[i] = command_itfs_[i].get_optional().value();
+    for (std::size_t i = 0; i < 4; ++i) out[i] = command_itfs_[i]->get_optional().value();
     final_active_ = controller_->get_active_wheels();
     controller_->get_node()->deactivate();
     controller_->get_node()->cleanup();

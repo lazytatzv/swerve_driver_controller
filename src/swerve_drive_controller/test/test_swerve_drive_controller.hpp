@@ -19,6 +19,7 @@
 #include <chrono>
 #include <limits>
 #include <memory>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
@@ -175,86 +176,57 @@ protected:
   void assignResources()
   {
     std::vector<hardware_interface::LoanedStateInterface> state_ifs;
-    state_ifs.reserve(
-      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
-    state_itfs_.clear();
-    state_itfs_.reserve(
-      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
+    state_ifs.reserve(12);
     std::vector<hardware_interface::LoanedCommandInterface> command_ifs;
-    command_ifs.reserve(wheel_vel_cmds_.size() + steering_pos_cmds_.size());
+    command_ifs.reserve(8);
+    state_itfs_.clear();
+    state_itfs_.reserve(12);
     command_itfs_.clear();
-    command_itfs_.reserve(wheel_vel_cmds_.size() + steering_pos_cmds_.size());
+    command_itfs_.reserve(8);
 
-    // Clear and reserve storage for shared_ptrs to keep interfaces alive
-    state_interface_ptrs_.clear();
-    state_interface_ptrs_.reserve(
-      wheel_vel_states_.size() + steering_pos_states_.size() + feedback_ok_states_.size());
-    command_interface_ptrs_.clear();
-    command_interface_ptrs_.reserve(wheel_vel_cmds_.size() + steering_pos_cmds_.size());
+    // Since ros2_control 6.14 the interface values live inside the
+    // framework-owned handles, so the test model reads and writes them
+    // through the same shared pointers that are loaned to the controller.
+    auto make_state = [](
+      const std::string & joint, const char * interface, double initial)
+    {
+      auto handle = std::make_shared<hardware_interface::StateInterface>(joint, interface);
+      (void)handle->set_value(initial);
+      return handle;
+    };
+    auto make_command = [](
+      const std::string & joint, const char * interface, double initial)
+    {
+      auto handle = std::make_shared<hardware_interface::CommandInterface>(joint, interface);
+      (void)handle->set_value(initial);
+      return handle;
+    };
 
-    // Wheel velocity interfaces
+    // Wheel velocity interfaces (+ ESC feedback validity, use_feedback_validity: true)
     for (size_t i = 0; i < wheel_vel_states_.size(); ++i)
     {
-      // Create state interface for member storage
-      state_itfs_.emplace_back(
-        hardware_interface::StateInterface(
-          wheel_joint_names_[i], HW_IF_VELOCITY, &wheel_vel_states_[i]));
+      wheel_vel_states_[i] = make_state(wheel_joint_names_[i], HW_IF_VELOCITY, 1.0);
+      feedback_ok_states_[i] = make_state(wheel_joint_names_[i], "feedback_ok", 1.0);
+      wheel_vel_cmds_[i] = make_command(wheel_joint_names_[i], HW_IF_VELOCITY, 0.0);
 
-      // Create shared pointer for loaned interface and store in member
-      auto state_ptr = std::make_shared<hardware_interface::StateInterface>(
-        wheel_joint_names_[i], HW_IF_VELOCITY, &wheel_vel_states_[i]);
-      state_interface_ptrs_.push_back(state_ptr);
-      state_ifs.emplace_back(hardware_interface::LoanedStateInterface(state_ptr));
-
-      // Create command interface for member storage
-      command_itfs_.emplace_back(
-        hardware_interface::CommandInterface(
-          wheel_joint_names_[i], HW_IF_VELOCITY, &wheel_vel_cmds_[i]));
-
-      // Create shared pointer for loaned interface and store in member
-      auto cmd_ptr = std::make_shared<hardware_interface::CommandInterface>(
-        wheel_joint_names_[i], HW_IF_VELOCITY, &wheel_vel_cmds_[i]);
-      command_interface_ptrs_.push_back(cmd_ptr);
-      command_ifs.emplace_back(hardware_interface::LoanedCommandInterface(cmd_ptr));
-    }
-
-    // ESC feedback validity interfaces (use_feedback_validity: true)
-    for (size_t i = 0; i < feedback_ok_states_.size(); ++i)
-    {
-      state_itfs_.emplace_back(
-        hardware_interface::StateInterface(
-          wheel_joint_names_[i], "feedback_ok", &feedback_ok_states_[i]));
-
-      auto state_ptr = std::make_shared<hardware_interface::StateInterface>(
-        wheel_joint_names_[i], "feedback_ok", &feedback_ok_states_[i]);
-      state_interface_ptrs_.push_back(state_ptr);
-      state_ifs.emplace_back(hardware_interface::LoanedStateInterface(state_ptr));
+      state_itfs_.push_back(wheel_vel_states_[i]);
+      state_ifs.emplace_back(wheel_vel_states_[i]);
+      state_itfs_.push_back(feedback_ok_states_[i]);
+      state_ifs.emplace_back(feedback_ok_states_[i]);
+      command_itfs_.push_back(wheel_vel_cmds_[i]);
+      command_ifs.emplace_back(wheel_vel_cmds_[i]);
     }
 
     // Steering position interfaces
     for (size_t i = 0; i < steering_pos_states_.size(); ++i)
     {
-      // Create state interface for member storage
-      state_itfs_.emplace_back(
-        hardware_interface::StateInterface(
-          steering_joint_names_[i], HW_IF_POSITION, &steering_pos_states_[i]));
+      steering_pos_states_[i] = make_state(steering_joint_names_[i], HW_IF_POSITION, 0.0);
+      steering_pos_cmds_[i] = make_command(steering_joint_names_[i], HW_IF_POSITION, 0.0);
 
-      // Create shared pointer for loaned interface and store in member
-      auto state_ptr = std::make_shared<hardware_interface::StateInterface>(
-        steering_joint_names_[i], HW_IF_POSITION, &steering_pos_states_[i]);
-      state_interface_ptrs_.push_back(state_ptr);
-      state_ifs.emplace_back(hardware_interface::LoanedStateInterface(state_ptr));
-
-      // Create command interface for member storage
-      command_itfs_.emplace_back(
-        hardware_interface::CommandInterface(
-          steering_joint_names_[i], HW_IF_POSITION, &steering_pos_cmds_[i]));
-
-      // Create shared pointer for loaned interface and store in member
-      auto cmd_ptr = std::make_shared<hardware_interface::CommandInterface>(
-        steering_joint_names_[i], HW_IF_POSITION, &steering_pos_cmds_[i]);
-      command_interface_ptrs_.push_back(cmd_ptr);
-      command_ifs.emplace_back(hardware_interface::LoanedCommandInterface(cmd_ptr));
+      state_itfs_.push_back(steering_pos_states_[i]);
+      state_ifs.emplace_back(steering_pos_states_[i]);
+      command_itfs_.push_back(steering_pos_cmds_[i]);
+      command_ifs.emplace_back(steering_pos_cmds_[i]);
     }
 
     controller_->assign_interfaces(std::move(command_ifs), std::move(state_ifs));
@@ -321,18 +293,19 @@ protected:
     return controller_->init("test_swerve_drive_controller", "", 0, ns, node_options);
   }
 
-  std::vector<double> wheel_vel_states_ = {1.0, 1.0, 1.0, 1.0};
-  std::vector<double> feedback_ok_states_ = {1.0, 1.0, 1.0, 1.0};
-  std::vector<double> wheel_vel_cmds_ = {0.0, 0.0, 0.0, 0.0};
-  std::vector<double> steering_pos_states_ = {0.0, 0.0, 0.0, 0.0};
-  std::vector<double> steering_pos_cmds_ = {0.0, 0.0, 0.0, 0.0};
+  // Hardware-side interface values (handles are populated in assignResources()
+  // with the initial values the previous double vectors had).
+  std::array<hardware_interface::StateInterface::SharedPtr, 4> wheel_vel_states_;
+  std::array<hardware_interface::StateInterface::SharedPtr, 4> feedback_ok_states_;
+  std::array<hardware_interface::CommandInterface::SharedPtr, 4> wheel_vel_cmds_;
+  std::array<hardware_interface::StateInterface::SharedPtr, 4> steering_pos_states_;
+  std::array<hardware_interface::CommandInterface::SharedPtr, 4> steering_pos_cmds_;
 
-  std::vector<hardware_interface::StateInterface> state_itfs_;
-  std::vector<hardware_interface::CommandInterface> command_itfs_;
+  // The same handles, in the flat loan order given to the controller.
+  std::vector<hardware_interface::StateInterface::SharedPtr> state_itfs_;
+  std::vector<hardware_interface::CommandInterface::SharedPtr> command_itfs_;
 
   // Shared pointers to keep interfaces alive for loaned interfaces
-  std::vector<std::shared_ptr<hardware_interface::StateInterface>> state_interface_ptrs_;
-  std::vector<std::shared_ptr<hardware_interface::CommandInterface>> command_interface_ptrs_;
 
   std::unique_ptr<CtrlType> controller_;
   rclcpp::Node::SharedPtr cmd_vel_publisher_node_;

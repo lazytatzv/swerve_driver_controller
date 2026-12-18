@@ -130,9 +130,15 @@ public:
 protected:
   bool on_set_chained_mode(bool chained_mode) override;
 
-  std::vector<hardware_interface::CommandInterface> on_export_reference_interfaces() override;
+  std::vector<hardware_interface::CommandInterface::SharedPtr>
+  on_export_reference_interfaces_list() override;
 
 private:
+  // Create the three chainable reference handles (linear/x, linear/y,
+  // angular/z) with NaN initial values.
+  std::vector<hardware_interface::CommandInterface::SharedPtr>
+  create_reference_interfaces();
+
   template <typename T>
   std::optional<T> get_interface_object(
     std::vector<hardware_interface::LoanedCommandInterface> & command_interfaces,
@@ -230,6 +236,9 @@ protected:
     velocity_command_unstamped_subscriber_ = nullptr;
   realtime_tools::RealtimeThreadSafeBox<TwistStamped> received_velocity_msg_;
   TwistStamped command_msg_;
+  // The chainable reference handles owned by this controller (shared with the
+  // controller manager through on_export_reference_interfaces_list()).
+  std::vector<hardware_interface::CommandInterface::SharedPtr> reference_interfaces_;
   std::shared_ptr<rclcpp::Publisher<nav_msgs::msg::Odometry>> odometry_publisher_ = nullptr;
   std::shared_ptr<realtime_tools::RealtimePublisher<nav_msgs::msg::Odometry>>
     realtime_odometry_publisher_ = nullptr;

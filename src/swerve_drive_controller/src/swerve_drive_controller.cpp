@@ -212,9 +212,10 @@ CallbackReturn SwerveController::on_configure(const rclcpp_lifecycle::State & /*
       return CallbackReturn::ERROR;
     }
 
-    // Allocate reference interfaces for chainable controller (linear.x, linear.y, angular.z)
-    const int nr_ref_itfs = 3;
-    reference_interfaces_.resize(nr_ref_itfs, std::numeric_limits<double>::quiet_NaN());
+    // Reference interfaces (linear.x, linear.y, angular.z); the controller
+    // owns the handles so update_reference_from_subscribers() works even when
+    // the controller manager has not (yet) queried the exported list.
+    reference_interfaces_ = create_reference_interfaces();
 
     TwistStamped empty_twist;
     empty_twist.header.stamp = get_node()->now();
@@ -501,17 +502,18 @@ controller_interface::return_type SwerveController::update_reference_from_subscr
   // Brake if cmd_vel has timeout, override the stored command
   if (age_of_last_command > cmd_vel_timeout_)
   {
-    reference_interfaces_[0] = 0.0;
-    reference_interfaces_[1] = 0.0;
-    reference_interfaces_[2] = 0.0;
+    for (auto & reference : reference_interfaces_)
+    {
+      (void)reference->set_value(0.0);
+    }
   }
   else if (
     std::isfinite(command_msg_.twist.linear.x) && std::isfinite(command_msg_.twist.linear.y) &&
     std::isfinite(command_msg_.twist.angular.z))
   {
-    reference_interfaces_[0] = command_msg_.twist.linear.x;
-    reference_interfaces_[1] = command_msg_.twist.linear.y;
-    reference_interfaces_[2] = command_msg_.twist.angular.z;
+    (void)reference_interfaces_[0]->set_value(command_msg_.twist.linear.x);
+    (void)reference_interfaces_[1]->set_value(command_msg_.twist.linear.y);
+    (void)reference_interfaces_[2]->set_value(command_msg_.twist.angular.z);
   }
   else
   {
@@ -535,9 +537,12 @@ controller_interface::return_type SwerveController::update_and_write_commands(
     return controller_interface::return_type::OK;
   }
 
-  double target_vx = reference_interfaces_[0];
-  double target_vy = reference_interfaces_[1];
-  double target_wz = reference_interfaces_[2];
+  double target_vx = reference_interfaces_[0]->get_optional().value_or(
+    std::numeric_limits<double>::quiet_NaN());
+  double target_vy = reference_interfaces_[1]->get_optional().value_or(
+    std::numeric_limits<double>::quiet_NaN());
+  double target_wz = reference_interfaces_[2]->get_optional().value_or(
+    std::numeric_limits<double>::quiet_NaN());
 
   if (!std::isfinite(target_vx) || !std::isfinite(target_vy) || !std::isfinite(target_wz))
   {
@@ -1186,24 +1191,36 @@ void SwerveController::halt()
 
 bool SwerveController::on_set_chained_mode(bool /*chained_mode*/) { return true; }
 
-std::vector<hardware_interface::CommandInterface> SwerveController::on_export_reference_interfaces()
+std::vector<hardware_interface::CommandInterface::SharedPtr>
+SwerveController::create_reference_interfaces()
 {
-  reference_interfaces_.resize(3, std::numeric_limits<double>::quiet_NaN());
-
-  std::vector<hardware_interface::CommandInterface> reference_interfaces;
-  reference_interfaces.reserve(reference_interfaces_.size());
+  std::vector<hardware_interface::CommandInterface::SharedPtr> reference_interfaces;
+  reference_interfaces.reserve(3);
 
   std::vector<std::string> reference_interface_names = {"/linear/x", "/linear/y", "/angular/z"};
 
-  for (size_t i = 0; i < reference_interfaces_.size(); ++i)
+  for (const auto & suffix : reference_interface_names)
   {
-    reference_interfaces.push_back(
-      hardware_interface::CommandInterface(
-        get_node()->get_name() + reference_interface_names[i], hardware_interface::HW_IF_VELOCITY,
-        &reference_interfaces_[i]));
+    auto reference_interface = std::make_shared<hardware_interface::CommandInterface>(
+      get_node()->get_name(), suffix);
+    (void)reference_interface->set_value(std::numeric_limits<double>::quiet_NaN());
+    reference_interfaces.push_back(reference_interface);
   }
 
   return reference_interfaces;
+}
+
+std::vector<hardware_interface::CommandInterface::SharedPtr>
+SwerveController::on_export_reference_interfaces_list()
+{
+  // Values are owned by the handles since ros2_control 6.14; keep the same
+  // objects across the export so the controller and the controller manager
+  // share one state.
+  if (reference_interfaces_.empty())
+  {
+    reference_interfaces_ = create_reference_interfaces();
+  }
+  return reference_interfaces_;
 }
 
 }  // namespace swerve_drive_controller
